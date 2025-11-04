@@ -60,8 +60,12 @@ python sekrit.py
 # Choose: hide
 # Enter your secret
 # Optionally add context
-# Enter a DETAILED prompt
+# Choose prompt option:
+#   1. Enter your own detailed prompt
+#   2. Generate 10 prompts and pick the most natural-looking stegotext
 ```
+
+**Note:** The new auto-generation feature creates 10 different prompts and shows you the resulting stegotext for each. While all options have the same quality (determined by your secret message), you can choose which stegotext looks most natural or innocent.
 
 ### Revealing a Message
 ```bash

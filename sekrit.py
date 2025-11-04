@@ -14,7 +14,7 @@ torch.use_deterministic_algorithms(True, warn_only=True)
 
 tokenizer = AutoTokenizer.from_pretrained(model_name)
 model = AutoModelForCausalLM.from_pretrained(
-    model_name, torch_dtype=torch.float32)
+    model_name, dtype=torch.float32)
 model = model.to('cpu')  # Force CPU for determinism
 model.eval()
 
@@ -34,14 +34,16 @@ def get_token_rank(context_ids, target_id):
     return rank
 
 
-def hide_message(secret_text, prompt, secret_context=""):
+def hide_message(secret_text, prompt, secret_context="", verbose=True):
     """Hide a secret message in stegotext."""
-    print("  [1/2] Encoding secret to ranks...")
+    if verbose:
+        print("  [1/2] Encoding secret to ranks...")
 
     # Optional: prepend context to secret for better ranks
     if secret_context:
         full_secret = secret_context + " " + secret_text
-        print(f"       Using context: {repr(secret_context)}")
+        if verbose:
+            print(f"       Using context: {repr(secret_context)}")
     else:
         full_secret = secret_text
 
@@ -59,16 +61,18 @@ def hide_message(secret_text, prompt, secret_context=""):
     avg_rank = sum(ranks) / len(ranks)
     max_rank = max(ranks)
 
-    print(f"       Secret: {len(secret_ids)} tokens")
-    print(f"       Ranks: {ranks}")
-    print(f"       Average rank: {avg_rank:.1f}, Max rank: {max_rank}")
+    if verbose:
+        print(f"       Secret: {len(secret_ids)} tokens")
+        print(f"       Ranks: {ranks}")
+        print(f"       Average rank: {avg_rank:.1f}, Max rank: {max_rank}")
 
-    # Warn if ranks are very high
-    if avg_rank > 500 or max_rank > 2000:
-        print(f"       ⚠️  WARNING: High ranks detected! Stegotext may be low quality.")
-        print(f"       TIP: Try a longer prompt or add context to your secret")
+        # Warn if ranks are very high
+        if avg_rank > 500 or max_rank > 2000:
+            print(f"       ⚠️  WARNING: High ranks detected! Stegotext may be low quality.")
+            print(f"       TIP: Try a longer prompt or add context to your secret")
 
-    print("  [2/2] Generating stegotext from ranks...")
+        print("  [2/2] Generating stegotext from ranks...")
+
     # Step 2: Generate stegotext from ranks (in prompt context)
     prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
     context_ids = prompt_ids.copy()
@@ -85,7 +89,8 @@ def hide_message(secret_text, prompt, secret_context=""):
             context_ids.append(token_id)
 
     stegotext = tokenizer.decode(stego_ids)
-    print(f"       Stegotext: {len(stego_ids)} tokens")
+    if verbose:
+        print(f"       Stegotext: {len(stego_ids)} tokens")
 
     return stegotext, ranks, full_secret
 
@@ -135,6 +140,93 @@ def reveal_message(stegotext, prompt):
     return secret
 
 
+def generate_prompts(num_prompts=10, used_combinations=None):
+    """Generate diverse prompts using the LLM."""
+    prompt_starters = [
+        "Write a detailed, flowing story about",
+        "Compose an elaborate description of",
+        "Create a vivid narrative about",
+        "Write an extensive essay discussing",
+        "Generate a comprehensive guide about",
+        "Craft a detailed poem describing",
+        "Write a thorough explanation of",
+        "Develop a rich story involving",
+        "Compose a detailed account of",
+        "Write an in-depth analysis of"
+    ]
+
+    topics = [
+        "ancient civilizations and their mysterious artifacts",
+        "a journey through an enchanted forest at dawn",
+        "the art of traditional Japanese tea ceremonies",
+        "life in a futuristic underwater city",
+        "the daily adventures of a curious mountain goat",
+        "the secret language of migratory birds",
+        "a master craftsman creating a legendary sword",
+        "the discovery of a hidden library in Antarctica",
+        "the lifecycle of stars in distant galaxies",
+        "a cook preparing an elaborate medieval feast",
+        "the relationship between light and shadow in art",
+        "ancient techniques of natural medicine",
+        "the construction of Gothic cathedrals",
+        "life aboard a 19th century sailing ship",
+        "the migration patterns of monarch butterflies"
+    ]
+
+    import random
+
+    if used_combinations is None:
+        used_combinations = set()
+
+    prompts = []
+    attempts = 0
+    max_attempts = num_prompts * 10  # Avoid infinite loop
+
+    while len(prompts) < num_prompts and attempts < max_attempts:
+        starter = random.choice(prompt_starters)
+        topic = random.choice(topics)
+        combination = (starter, topic)
+
+        if combination not in used_combinations:
+            prompts.append(f"{starter} {topic}")
+            used_combinations.add(combination)
+
+        attempts += 1
+
+    return prompts, used_combinations
+
+
+def test_multiple_prompts(secret, secret_context, num_prompts=10, used_combinations=None):
+    """Generate multiple prompts and test stegotext quality for each."""
+    print(f"\nGenerating {num_prompts} different prompts...")
+    prompts, used_combinations = generate_prompts(num_prompts, used_combinations)
+
+    print(f"Testing stegotext quality for each prompt...")
+    results = []
+
+    for i, prompt in enumerate(prompts, 1):
+        print(f"  Testing {i}/{num_prompts}...", end='\r')
+        stegotext, ranks, full_secret = hide_message(secret, prompt, secret_context, verbose=False)
+        avg_rank = sum(ranks) / len(ranks)
+        max_rank = max(ranks)
+
+        results.append({
+            'prompt': prompt,
+            'stegotext': stegotext,
+            'ranks': ranks,
+            'avg_rank': avg_rank,
+            'max_rank': max_rank,
+            'full_secret': full_secret
+        })
+
+    print(f"  Testing {num_prompts}/{num_prompts}... Done!")
+
+    # Sort by avg_rank (best quality first)
+    results.sort(key=lambda x: x['avg_rank'])
+
+    return results, used_combinations
+
+
 # Interactive usage
 if __name__ == "__main__":
     print("=== LLM Steganography Tool ===")
@@ -159,13 +251,77 @@ if __name__ == "__main__":
         print("Example: 'The following is a meeting plan:'")
         secret_context = input("Context: ").strip()
 
-        print("\nEnter a DETAILED prompt (the longer, the better!)")
-        print("Bad:  'Write a poem'")
-        print("Good: 'Write a detailed, flowing poem about ancient civilizations'")
-        prompt = input("Prompt (key): ").strip()
+        print("\nPrompt selection:")
+        print("  1. Enter your own prompt")
+        print("  2. Generate 10 prompts and choose the best quality")
+        prompt_choice = input("\nChoose (1/2): ").strip()
 
-        print("\nHiding message...")
-        stegotext, ranks, full_secret = hide_message(secret, prompt, secret_context)
+        if prompt_choice == "2":
+            # Generate and test multiple prompts with ability to regenerate
+            used_combinations = None
+            selected = None
+
+            while selected is None:
+                results, used_combinations = test_multiple_prompts(secret, secret_context, num_prompts=10, used_combinations=used_combinations)
+
+                # All results have same quality (ranks are from the secret, not prompt)
+                avg_rank = results[0]['avg_rank']
+                if avg_rank < 200:
+                    quality = "✓ GOOD"
+                elif avg_rank < 500:
+                    quality = "⚠ FAIR"
+                else:
+                    quality = "✗ POOR"
+
+                print("\n" + "="*70)
+                print(f"STEGOTEXT OPTIONS - {quality} quality (avg rank: {avg_rank:.1f})")
+                print("="*70)
+                print("\nNote: All options have the same quality (determined by your secret).")
+                print("Choose based on which stegotext looks most natural/innocent.")
+                print()
+
+                for i, result in enumerate(results, 1):
+                    print("="*70)
+                    print(f" OPTION {i}")
+                    print("="*70)
+                    print("Stegotext:")
+                    print(result['stegotext'])
+                    print("-"*70)
+                    print("Prompt:")
+                    print(result['prompt'])
+                    print("="*70)
+                    print()
+
+                selection = input("Select option (1-10), or 0 to generate 10 more: ").strip()
+
+                try:
+                    idx = int(selection)
+                    if idx == 0:
+                        print("\nGenerating 10 more options...")
+                        continue
+                    elif idx >= 1 and idx <= len(results):
+                        selected = results[idx - 1]
+                    else:
+                        print("Invalid selection")
+                        exit(1)
+                except ValueError:
+                    print("Invalid selection")
+                    exit(1)
+
+            prompt = selected['prompt']
+            stegotext = selected['stegotext']
+            ranks = selected['ranks']
+            full_secret = selected['full_secret']
+
+        else:
+            # Manual prompt entry
+            print("\nEnter a DETAILED prompt (the longer, the better!)")
+            print("Bad:  'Write a poem'")
+            print("Good: 'Write a detailed, flowing poem about ancient civilizations'")
+            prompt = input("Prompt (key): ").strip()
+
+            print("\nHiding message...")
+            stegotext, ranks, full_secret = hide_message(secret, prompt, secret_context)
 
         # Check quality
         avg_rank = sum(ranks) / len(ranks)
