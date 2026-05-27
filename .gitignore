@@ -213,5 +213,3 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-temp_auto_push.bat
-temp_interactive_push.bat
